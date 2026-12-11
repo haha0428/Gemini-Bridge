@@ -282,22 +282,23 @@ class Resolver:
     def owner(self, path, project_roots=None):
         if project_roots is None:
             project_roots = self.project_roots(self.projects.checkouts)
-        matches = set()
+        # Nested registrations: a path may live inside several roots (e.g. a drive root
+        # and a repository inside it). Collect matches first and prefer the most specific
+        # (longest) one; only reject paths that merely contain a registered checkout.
+        matches = {}
+        contains_checkout = False
         for project, roots in project_roots.items():
             for checkout in roots:
                 if path.is_relative_to(checkout):
                     self.projects.path(checkout, str(path))
-                    matches.add(project)
-                elif checkout.is_relative_to(path) and not any(path.is_relative_to(r) for r in roots):
-                    raise PermissionError(t("approval.scope.contains_checkout", directory=self.store.directory))
-        if not matches:
-            raise PermissionError(t("approval.scope.must_be_registered", directory=self.store.directory))
-        if len(matches) > 1:
-            # 本地补丁：允许项目根互相嵌套（如盘符根 + 仓库子目录），归属判定取最具体的项目（根路径最长者）。
-            def specificity(name):
-                return max(len(str(root)) for root in project_roots[name] if path.is_relative_to(root))
-            return max(matches, key=specificity)
-        return matches.pop()
+                    matches[project] = max(matches.get(project, 0), len(str(checkout)))
+                elif checkout.is_relative_to(path):
+                    contains_checkout = True
+        if matches:
+            return max(matches, key=matches.get)
+        if contains_checkout:
+            raise PermissionError(t("approval.scope.contains_checkout", directory=self.store.directory))
+        raise PermissionError(t("approval.scope.must_be_registered", directory=self.store.directory))
 
     def handle(self, cid, kind, key):
         with self.store.tx() as db:
