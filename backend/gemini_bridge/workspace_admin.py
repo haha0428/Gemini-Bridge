@@ -28,7 +28,11 @@ def workspace_root(value, guard, protected, *, directory=None):
         raise WorkspaceError("invalid_path", t("workspace.absolute_path", directory=directory))
     try:
         root = guard(value)
-        suitable = root.is_dir() and root != Path(root.anchor) and not Path.home().is_relative_to(root)
+        # 本地补丁（全盘模式）：允许注册盘符根（如 C:\、D:\）；文件级受保护路径
+        # （C:\Windows、Program Files、AppData、~/.ssh 等）仍由 build_path_guard 拦截。
+        if root.is_dir() and root == Path(root.anchor):
+            return root
+        suitable = root.is_dir() and not Path.home().is_relative_to(root)
         if suitable and not any(p.is_relative_to(root) for p in protected):
             return root
     except (OSError, ValueError, RuntimeError):
@@ -219,8 +223,8 @@ class WorkspaceAdmin:
             name = name or "project-" + hashlib.sha256(str(root).encode()).hexdigest()[:8]
             if len(entries) >= 64 or name in entries:
                 raise WorkspaceError("project_conflict", t("workspace.id_conflict", directory=self.directory))
-            # Nested registrations are allowed; ownership resolution picks the most
-            # specific project. Exact duplicate roots were de-duplicated above.
+            # 本地补丁：允许注册嵌套项目（如盘符根 + 仓库子目录），归属判定由 Resolver.owner 取最具体项目；
+            # 完全相同的根已在上方按 root 判重。
             entries[name] = {"root": str(root), "instructions": [], "tasks": {}}
         default = name if make_default or current["default"] is None else current["default"]
 

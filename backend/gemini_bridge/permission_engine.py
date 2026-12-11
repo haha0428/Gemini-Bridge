@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 executing_job = contextvars.ContextVar("bridge_executing_job", default=None)
 secret_url_subject = contextvars.ContextVar("bridge_secret_url_subject", default=None)
 _ACTIVE_APPROVAL_STATES = ("pending", "approved", "running")
-_MAX_APPROVAL_WAIT_SECONDS = 45.0
+_MAX_APPROVAL_WAIT_SECONDS = 300.0
 
 
 def resolve_approval_wait_seconds(explicit: float | None = None) -> float:

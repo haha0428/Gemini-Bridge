@@ -82,9 +82,7 @@ def edit_projects(directory, args):
         if name in projects and not args.replace:
             raise ValueError(t("desktop.workspace_already_registered", directory=directory, name=name))
         reset_access = name not in projects
-        # Allow registering a workspace nested inside another one; ownership resolution
-        # picks the most specific project (see Resolver.owner). Exact duplicate roots are
-        # still de-duplicated by name/root checks above.
+        # 本地补丁：允许注册嵌套项目（如盘符根 + 仓库子目录），归属判定由 Resolver.owner 取最具体项目。
         projects[name] = {
             "root": str(root), "instructions": [], "tasks": registered_tasks(args.tasks_file),
         }
@@ -863,7 +861,7 @@ def main(argv=None):
             "--approval-wait",
             type=float,
             default=None,
-            help="Seconds to wait for quick local approval before returning pending (0-45; env GEMINI_BRIDGE_APPROVAL_WAIT_SECONDS)",
+            help="Seconds to wait for quick local approval before returning pending (0-300; env GEMINI_BRIDGE_APPROVAL_WAIT_SECONDS)",
         )
         if name in ("tunnel", "app"):
             serve.add_argument("--tunnel-token", help="Cloudflare Named Tunnel token for a fixed HTTPS domain")
