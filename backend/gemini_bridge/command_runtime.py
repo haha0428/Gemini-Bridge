@@ -245,21 +245,29 @@ def register_commands(ctx):
     async def run_command(command: Annotated[str, Field(min_length=1, max_length=4000)],
                           cwd: str = ".",
                           timeout_seconds: Annotated[float, Field(
-                              gt=0, le=1800, description="Foreground wait in seconds. For long tests, request up to 1800 (30 minutes)."
+                              gt=0, le=21600, description="Foreground wait in seconds. For long tests, request up to 21600 (6 hours)."
                           )] = 60,
                           background: bool = False, project: str | None = None,
                           worktree: str | None = None) -> CommandResult:
-        """Run an owner-approved local shell command in a local project directory (在本机项目目录运行终端命令、测试或构建脚本，需本机确认). The working directory is project-scoped; commands use the local OS account. Use regular file and Git tools for those operations. Supply background=true for a local dev server. If it outlives the foreground wait, use command_status or stop_command with job_id."""
+        """Run an owner-approved local shell command in a local project directory (在本机项目目录运行终端命令、测试或构建脚本，需本机确认). The working directory is project-scoped; commands use the local OS account. Use regular file and Git tools for those operations. Foreground wait is capped at 20 seconds because the Gemini MCP client aborts near 60-90s. If the command outlives it, the receipt has state=running and a job_id — immediately call command_status(job_id, wait_seconds=35) repeatedly until state is no longer running; use stop_command to abort."""
+        # 实测 Gemini Web 的 MCP 客户端在 60~90 秒间中断单次请求（90s 回包曾被客户端丢弃）；
+        # 必须极早交棒：先返回 job_id，再靠 command_status 短轮询接力。
+        timeout_seconds = min(timeout_seconds, 20)
         cid, scope, _ = ctx.current_call()
         return await jobs.run(command, Path(scope.targets[0]), cid, scope.project, timeout_seconds, background,
                               bind_job=getattr(ctx.mcp.permissions, "bind_job", None),
                               prepare_command=getattr(ctx.mcp.permissions, "prepare_command", None))
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
-    async def command_status(job_id: str, tail_bytes: Annotated[int, Field(ge=1, le=LOG_LIMIT)] = 8000) -> CommandResult:
-        """Read the last stdout and stderr, status and exit code of your command."""
+    async def command_status(job_id: str, tail_bytes: Annotated[int, Field(ge=1, le=LOG_LIMIT)] = 8000,
+                             wait_seconds: Annotated[float, Field(ge=0, le=35)] = 0) -> CommandResult:
+        """Read the last stdout and stderr, status and exit code of your command. wait_seconds (0-35) keeps this call open until the command finishes or the wait elapses; for long jobs call it repeatedly until state is no longer running."""
         cid, _, _ = ctx.current_call()
-        return jobs.lookup(job_id, cid).result(tail_bytes)
+        job = jobs.lookup(job_id, cid)
+        if wait_seconds and not job.done.is_set():
+            with anyio.move_on_after(wait_seconds):
+                await job.done.wait()
+        return job.result(tail_bytes)
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
     async def stop_command(job_id: str) -> CommandResult:
