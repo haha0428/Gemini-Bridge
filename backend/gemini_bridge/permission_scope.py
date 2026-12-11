@@ -290,8 +290,13 @@ class Resolver:
                     matches.add(project)
                 elif checkout.is_relative_to(path) and not any(path.is_relative_to(r) for r in roots):
                     raise PermissionError(t("approval.scope.contains_checkout", directory=self.store.directory))
-        if len(matches) != 1:
+        if not matches:
             raise PermissionError(t("approval.scope.must_be_registered", directory=self.store.directory))
+        if len(matches) > 1:
+            # 本地补丁：允许项目根互相嵌套（如盘符根 + 仓库子目录），归属判定取最具体的项目（根路径最长者）。
+            def specificity(name):
+                return max(len(str(root)) for root in project_roots[name] if path.is_relative_to(root))
+            return max(matches, key=specificity)
         return matches.pop()
 
     def handle(self, cid, kind, key):
